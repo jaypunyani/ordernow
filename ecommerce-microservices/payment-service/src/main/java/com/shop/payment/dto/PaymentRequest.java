@@ -1,5 +1,6 @@
 package com.shop.payment.dto;
 
+import com.shop.payment.enums.PaymentMethod;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -11,5 +12,5 @@ import java.math.BigDecimal;
 public record PaymentRequest(
     @NotNull @Positive Long orderId,
     @NotNull @DecimalMin("0") @Digits(integer = 12, fraction = 2) @Positive BigDecimal amount,
-    @NotBlank @Size(max = 255) String paymentMethod,
+    @NotNull PaymentMethod paymentMethod,
     boolean simulateFailure) {}

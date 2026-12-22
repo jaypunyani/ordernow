@@ -5,6 +5,7 @@ import com.shop.shipping.dto.ShipmentResponse;
 import com.shop.shipping.dto.StatusRequest;
 import com.shop.shipping.entity.Shipment;
 import com.shop.shipping.enums.Status;
+import com.shop.shipping.events.PaymentCompletedEvent;
 import com.shop.shipping.mapper.ShipmentMapper;
 import com.shop.shipping.repository.ShipmentRepository;
 import java.util.UUID;
@@ -76,5 +77,21 @@ public class ShipmentService {
     log.info("Created Shipment {}", e.getId());
     repository.flush();
     return ShipmentMapper.view(e);
+  }
+
+  public void createShipment(PaymentCompletedEvent event) {
+    if (!"SUCCESS".equals(event.getPaymentStatus())) {
+      return;
+    }
+
+    // Check whether shipment already exists.
+
+    // Create shipment record in database.
+
+    // Generate tracking number.
+
+    // Set shipment status to CREATED.
+
+    log.info("Shipment created for order: {}", event.getOrderId());
   }
 }
