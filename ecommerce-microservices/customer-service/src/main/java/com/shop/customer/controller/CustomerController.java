@@ -50,4 +50,10 @@ public class CustomerController {
   public CustomerResponse create(@Valid @RequestBody CustomerRequest r) {
     return service.create(r);
   }
+
+  @GetMapping("/{id}/address")
+  @ResponseStatus(HttpStatus.FOUND)
+  public String getAddress(@PathVariable Long id){
+    return service.fetchAddressForCustomer(id);
+  }
 }

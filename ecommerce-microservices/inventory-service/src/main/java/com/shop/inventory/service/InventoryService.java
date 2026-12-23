@@ -1,7 +1,7 @@
 package com.shop.inventory.service;
 
 
-import com.shop.inventory.consumer.OrderCreatedEvent;
+import com.shop.inventory.events.OrderCreatedEvent;
 import com.shop.inventory.dto.InventoryRequest;
 import com.shop.inventory.dto.InventoryResponse;
 import com.shop.inventory.dto.ReservationRequest;
@@ -14,7 +14,6 @@ import com.shop.inventory.events.InventoryReservedEvent;
 import com.shop.inventory.mapper.InventoryMapper;
 import com.shop.inventory.repository.InventoryRepository;
 import com.shop.inventory.repository.ReservationRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -114,83 +113,83 @@ public class InventoryService {
         return InventoryMapper.view(e);
     }
 
-  @Transactional
-  public void reserve(OrderCreatedEvent event) {
+    @Transactional
+    public void reserve(OrderCreatedEvent event) {
 
-    log.info("Starting inventory reservation for order: {}",
-            event.getOrderId());
+        log.info("Starting inventory reservation for order: {}",
+                event.getOrderId());
 
-    if (event.getProductId() == null ||
-            event.getProductId().isEmpty()) {
-      throw new IllegalArgumentException("Product list cannot be empty");
-    }
+        if (event.getProductId() == null ||
+                event.getProductId().isEmpty()) {
+            throw new IllegalArgumentException("Product list cannot be empty");
+        }
 
-    // Step 1: Validate all products and stock first
-    List<Inventory> inventories = new ArrayList<>();
+        // Step 1: Validate all products and stock first
+        List<Inventory> inventories = new ArrayList<>();
 
-    for (Long productId : event.getProductId()) {
+        for (Long productId : event.getProductId()) {
 
-      Inventory inventory = repository
-              .findLockedByProductId(productId)
-              .orElseThrow(() ->
-                      new ResponseStatusException(
-                              HttpStatus.NOT_FOUND,
-                              "Inventory not found for product: " + productId
-                      )
-              );
+            Inventory inventory = repository
+                    .findLockedByProductId(productId)
+                    .orElseThrow(() ->
+                            new ResponseStatusException(
+                                    HttpStatus.NOT_FOUND,
+                                    "Inventory not found for product: " + productId
+                            )
+                    );
 
-      if (inventory.getAvailableQuantity() < event.getQuantity()) {
-        throw new ResponseStatusException(
-                HttpStatus.CONFLICT,
-                "Insufficient stock for product: " + productId
-        );
-      }
+            if (inventory.getAvailableQuantity() < event.getQuantity()) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Insufficient stock for product: " + productId
+                );
+            }
 
-      inventories.add(inventory);
-    }
+            inventories.add(inventory);
+        }
 
-    // Step 2: Reserve stock for all products
-    for (Inventory inventory : inventories) {
+        // Step 2: Reserve stock for all products
+        for (Inventory inventory : inventories) {
 
-      inventory.setAvailableQuantity(
-              inventory.getAvailableQuantity() - event.getQuantity()
-      );
-
-      inventory.setReservedQuantity(
-              inventory.getReservedQuantity() + event.getQuantity()
-      );
-
-      repository.save(inventory);
-
-      // Save reservation history
-      Reservation reservation = new Reservation();
-
-      reservation.setOrderId(event.getOrderId());
-      reservation.setProductId(inventory.getProductId());
-      reservation.setQuantity(event.getQuantity());
-      reservation.setStatus(Status.RESERVED);
-
-      reservations.save(reservation);
-    }
-
-    repository.flush();
-    reservations.flush();
-
-    // Step 3: Publish ONE event after all products are reserved
-    InventoryReservedEvent reservedEvent =
-            new InventoryReservedEvent(
-                    event.getOrderId(),
-                    event.getProductId(),
-                    event.getQuantity(),
-                    event.getAmount(),
-                    "RESERVED"
+            inventory.setAvailableQuantity(
+                    inventory.getAvailableQuantity() - event.getQuantity()
             );
 
-    publishInventoryReserved(reservedEvent);
+            inventory.setReservedQuantity(
+                    inventory.getReservedQuantity() + event.getQuantity()
+            );
 
-    log.info("Inventory successfully reserved for order: {}",
-            event.getOrderId());
-  }
+            repository.save(inventory);
+
+            // Save reservation history
+            Reservation reservation = new Reservation();
+
+            reservation.setOrderId(event.getOrderId());
+            reservation.setProductId(inventory.getProductId());
+            reservation.setQuantity(event.getQuantity());
+            reservation.setStatus(Status.RESERVED);
+
+            reservations.save(reservation);
+        }
+
+        repository.flush();
+        reservations.flush();
+
+        // Step 3: Publish ONE event after all products are reserved
+        InventoryReservedEvent reservedEvent =
+                new InventoryReservedEvent(
+                        event.getOrderId(),
+                        event.getProductId(),
+                        event.getQuantity(),
+                        event.getAmount(),
+                        "RESERVED"
+                );
+
+        publishInventoryReserved(reservedEvent);
+
+        log.info("Inventory successfully reserved for order: {}",
+                event.getOrderId());
+    }
 
     private void publishInventoryReserved(
             InventoryReservedEvent event) {
@@ -209,6 +208,5 @@ public class InventoryService {
             );
         }
     }
-
 
 }

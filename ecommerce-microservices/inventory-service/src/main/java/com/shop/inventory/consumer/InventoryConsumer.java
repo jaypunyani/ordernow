@@ -1,8 +1,6 @@
 package com.shop.inventory.consumer;
 
-import com.shop.inventory.dto.ReservationRequest;
-import com.shop.inventory.dto.ReservationResponse;
-import com.shop.inventory.events.InventoryReservedEvent;
+import com.shop.inventory.events.OrderCreatedEvent;
 import com.shop.inventory.service.InventoryService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -12,7 +10,7 @@ import org.springframework.stereotype.Service;
 @Slf4j
 public class InventoryConsumer {
 
-    private InventoryService inventoryService;
+    private final InventoryService inventoryService;
 
     public InventoryConsumer(InventoryService inventoryService) {
         this.inventoryService = inventoryService;
@@ -24,9 +22,9 @@ public class InventoryConsumer {
     )
     public void consumeOrder(OrderCreatedEvent event) {
 
-        log.info("Order ID: " + event.getOrderId());
-        log.info("Product ID: " + event.getProductId());
-        log.info("Quantity: " + event.getQuantity());
+        log.info("Order ID: {}", event.getOrderId());
+        log.info("Product ID: {}", event.getProductId());
+        log.info("Quantity: {}", event.getQuantity());
 
         // Check available stock
         // Reserve inventory
@@ -36,8 +34,7 @@ public class InventoryConsumer {
 
             inventoryService.reserve(event);
 
-            log.info("Inventory event published for order: {}",
-                    event.getOrderId());
+            log.info("Inventory event published for order: {}", event.getOrderId());
 
         } catch (Exception ex) {
 

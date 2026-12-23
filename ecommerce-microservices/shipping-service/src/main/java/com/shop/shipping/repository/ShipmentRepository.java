@@ -10,4 +10,6 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long> {
   java.util.Optional<Shipment> findLockedById(Long id);
 
   java.util.Optional<Shipment> findFirstByOrderIdOrderByIdDesc(Long id);
+
+  boolean existsByOrderId(Long orderId);
 }

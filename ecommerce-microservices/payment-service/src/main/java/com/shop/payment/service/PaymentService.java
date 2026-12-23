@@ -22,6 +22,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -70,52 +71,59 @@ public class PaymentService {
         // 1. Check existing payment
         Optional<Payment> existing =
                 repository.findByOrderId(r.orderId());
-
-        if (existing.isPresent()
-                && existing.get().getStatus() == Status.SUCCESS) {
-
-            log.info("Payment already completed for order: {}",
-                    r.orderId());
-
-            return PaymentMapper.view(existing.get());
-        }
-
-        // 2. Create payment entity
-        Payment payment = new Payment();
-
-        payment.setOrderId(r.orderId());
-        payment.setAmount(r.amount());
-        payment.setPaymentMethod(r.paymentMethod());
-
-        // 3. Generate transaction reference
-        payment.setTransactionReference(
-                UUID.randomUUID().toString()
-        );
-
-        // 4. Set initial status
-        payment.setStatus(Status.PENDING);
-
-        // 5. Save initial payment record
-        repository.save(payment);
-
+        Payment payment = null;
         try {
+
+            if (existing.isPresent()) {
+                payment = existing.get();
+
+                if (payment.getStatus() == Status.SUCCESS) {
+                    log.info("Payment already completed for order: {}", r.orderId());
+                    return PaymentMapper.view(existing.get());
+                }
+                if (payment.getStatus() == Status.FAILED) {
+                    log.info("Previous payment failed. Retrying order: {}", r.orderId());
+
+                    payment.setStatus(Status.PENDING);
+                    payment.setFailureReason(null);
+                    payment.setAmount(r.amount());
+                    payment.setPaymentMethod(r.paymentMethod());
+
+                    // Generate a new reference for this retry
+                    payment.setTransactionReference(UUID.randomUUID().toString());
+
+                    repository.saveAndFlush(payment);
+                }
+            } else {
+
+                payment = new Payment();
+
+                payment.setOrderId(r.orderId());
+                payment.setAmount(r.amount());
+                payment.setPaymentMethod(r.paymentMethod());
+
+                // 3. Generate transaction reference
+                payment.setTransactionReference(
+                        UUID.randomUUID().toString()
+                );
+
+                // 4. Set initial status
+                payment.setStatus(Status.PENDING);
+
+                // 5. Save initial payment record
+                repository.saveAndFlush(payment);
+            }
 
             // 6. Process payment through gateway
             boolean paymentSuccess = !r.simulateFailure();
 
             if (paymentSuccess) {
-
                 payment.setStatus(Status.SUCCESS);
-
-                log.info("Payment successful for order: {}",
-                        r.orderId());
-
+                log.info("Payment successful for order: {}", r.orderId());
             } else {
-
                 payment.setStatus(Status.FAILED);
-
-                log.warn("Payment failed for order: {}",
-                        r.orderId());
+                payment.setFailureReason("Something went wrong. Please try again!!!");
+                log.warn("Payment failed for order: {}", r.orderId());
             }
 
             // 7. Update payment record
@@ -132,11 +140,34 @@ public class PaymentService {
             log.error("Payment processing error for order: {}",
                     r.orderId(), ex);
 
-            payment.setStatus(Status.UNKNOWN);
-            repository.save(payment);
+            if (payment != null && payment.getId() != null) {
+
+                this.updatePaymentStatus(
+                        payment.getId(),
+                        Status.UNKNOWN,
+                        "Payment processing error: " + ex.getMessage()
+                );
+            }
 
             throw ex;
         }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void updatePaymentStatus(
+            Long paymentId,
+            Status status,
+            String failureReason) {
+
+        Payment payment = repository.findById(paymentId)
+                .orElseThrow(() ->
+                        new RuntimeException("Payment not found")
+                );
+
+        payment.setStatus(status);
+        payment.setFailureReason(failureReason);
+
+        repository.save(payment);
     }
 
     public void processPayment(InventoryReservedEvent event) {
@@ -155,15 +186,16 @@ public class PaymentService {
             return;
         }
 
-        try{
-            // 1. Call payment gateway
-            PaymentGatewayResponse response = new PaymentGatewayResponse();
-            response.setTransactionId("g13hc9282hq18900payment");
-            response.setPaymentMethod(PaymentMethod.UPI);
+        // 1. Call payment gateway
+        PaymentGatewayResponse response = new PaymentGatewayResponse();
+        response.setTransactionId(UUID.randomUUID().toString());
+        response.setPaymentMethod(PaymentMethod.UPI); // here we are mocking response
 //                paymentGateway.processPayment(
 //                        orderId,
 //                        event.getAmount()
 //                );
+        try {
+
             // 2. Save payment details
             Payment payment = new Payment();
 
@@ -171,9 +203,9 @@ public class PaymentService {
             payment.setAmount(event.getAmount());
             payment.setStatus(Status.SUCCESS);
             payment.setPaymentMethod(response.getPaymentMethod());
+            payment.setTransactionReference(response.getTransactionId());
 
             repository.save(payment);
-
 
             // 3. Publish PaymentCompleted or PaymentFailed
             PaymentCompletedEvent completedEvent =
@@ -190,10 +222,8 @@ public class PaymentService {
                     completedEvent
             );
             log.info("Payment Event published successfully...");
-        }
-        catch (Exception ex){
-            log.error("Payment failed for order: {}",
-                    orderId, ex);
+        } catch (Exception ex) {
+            log.error("Payment failed for order: {}", orderId, ex);
 
             // 5. Save failed payment details
             Payment payment = new Payment();
@@ -201,16 +231,16 @@ public class PaymentService {
             payment.setOrderId(Long.valueOf(orderId));
             payment.setAmount(event.getAmount());
             payment.setStatus(Status.FAILED);
+            payment.setTransactionReference(response.getTransactionId());
             payment.setFailureReason(ex.getMessage());
 
             repository.save(payment);
             // 6. Publish PaymentFailedEvent
-            PaymentFailedEvent failedEvent =
-                    new PaymentFailedEvent();
+            PaymentFailedEvent failedEvent = new PaymentFailedEvent();
 
-            failedEvent.setOrderId(orderId);
+            failedEvent.setOrderId(orderId.toString());
             failedEvent.setAmount(event.getAmount());
-            failedEvent.setStatus("FAILED");
+            failedEvent.setStatus(Status.FAILED.name());
             failedEvent.setReason(ex.getMessage());
 
             kafkaTemplate.send(
@@ -222,3 +252,24 @@ public class PaymentService {
 
     }
 }
+
+/*
+ // 2. Create payment entity
+        Payment payment = new Payment();
+
+        payment.setOrderId(r.orderId());
+        payment.setAmount(r.amount());
+        payment.setPaymentMethod(r.paymentMethod());
+
+        // 3. Generate transaction reference
+        payment.setTransactionReference(
+                UUID.randomUUID().toString()
+        );
+
+        // 4. Set initial status
+        payment.setStatus(Status.PENDING);
+
+        // 5. Save initial payment record
+        repository.saveAndFlush(payment);
+
+ */

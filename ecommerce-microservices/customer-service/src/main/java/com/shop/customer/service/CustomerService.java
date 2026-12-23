@@ -74,4 +74,9 @@ public class CustomerService {
     repository.flush();
     return CustomerMapper.view(e);
   }
+
+    public String fetchAddressForCustomer(Long id) {
+      Customer customer = repository.findLockedById(id).orElseThrow(this::missing);
+      return customer.getAddress();
+    }
 }

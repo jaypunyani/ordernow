@@ -1,4 +1,4 @@
-package com.shop.inventory.consumer;
+package com.shop.inventory.events;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
